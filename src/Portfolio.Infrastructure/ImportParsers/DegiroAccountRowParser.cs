@@ -50,6 +50,7 @@ internal class DegiroAccountRowParser : IDegiroRowParser
 
         var product = csv.GetField(DegiroHeaders.Product)?.Trim() ?? string.Empty;
         var isin = csv.GetField(DegiroHeaders.Isin)?.Trim() ?? string.Empty;
+        var fxRate = DegiroFormatParser.ParseDecimal(csv.GetField(DegiroHeaders.Type));
 
         var txType = ResolveTransactionType(description, amount.Value);
         var productName = string.IsNullOrWhiteSpace(product) ? description : $"{product} - {description}";
@@ -63,11 +64,11 @@ internal class DegiroAccountRowParser : IDegiroRowParser
             ProductName: productName,
             Isin: isin,
             Exchange: string.Empty,
-            Quantity: Math.Abs(amount.Value),
-            PricePerUnit: 1m,
-            PriceCurrency: currency,
-            FxRate: null,
-            FeeEur: 0m,
+            Quantity: null,
+            PricePerUnit: null,
+            PriceCurrency: null,
+            FxRate: fxRate,
+            FeeEur: null,
             TotalAmount: amount.Value,
             TotalCurrency: currency,
             BrokerTransactionId: brokerTransactionId,
@@ -120,10 +121,10 @@ internal class DegiroAccountRowParser : IDegiroRowParser
             return TransactionType.Withdrawal;
 
         if (DegiroHeaders.RewardKeywords.Any(kw => kw.Matches(description)))
-            return TransactionType.Reward;
+            return amount >= 0m ? TransactionType.Reward : TransactionType.Loss;
 
         if (DegiroHeaders.LossKeywords.Any(kw => kw.Matches(description)))
-            return TransactionType.Loss;
+            return amount < 0m ? TransactionType.Loss : TransactionType.Reward;
 
         if (DegiroHeaders.InterestKeywords.Any(kw => kw.Matches(description)))
             return amount >= 0m ? TransactionType.Reward : TransactionType.Loss;
