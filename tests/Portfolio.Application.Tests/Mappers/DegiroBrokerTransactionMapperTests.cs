@@ -165,9 +165,9 @@ public class DegiroBrokerTransactionMapperTests
             ProductName: "flatex Deposit",
             Isin: string.Empty,
             Exchange: string.Empty,
-            Quantity: 2500m,
-            PricePerUnit: 1m,
-            PriceCurrency: "EUR",
+            Quantity: null,
+            PricePerUnit: null,
+            PriceCurrency: null,
             FxRate: null,
             FeeEur: null,
             TotalAmount: 2500m,
@@ -197,9 +197,9 @@ public class DegiroBrokerTransactionMapperTests
             ProductName: "flatex Withdrawal",
             Isin: string.Empty,
             Exchange: string.Empty,
-            Quantity: 1000m,
-            PricePerUnit: 1m,
-            PriceCurrency: "EUR",
+            Quantity: null,
+            PricePerUnit: null,
+            PriceCurrency: null,
             FxRate: null,
             FeeEur: null,
             TotalAmount: -1000m,
@@ -229,9 +229,9 @@ public class DegiroBrokerTransactionMapperTests
             ProductName: "Dividendo",
             Isin: "US01609W1027",
             Exchange: string.Empty,
-            Quantity: 15m,
-            PricePerUnit: 1m,
-            PriceCurrency: "EUR",
+            Quantity: null,
+            PricePerUnit: null,
+            PriceCurrency: null,
             FxRate: null,
             FeeEur: null,
             TotalAmount: 15m,
@@ -260,9 +260,9 @@ public class DegiroBrokerTransactionMapperTests
             ProductName: "Comisión de conectividad con el mercado",
             Isin: string.Empty,
             Exchange: string.Empty,
-            Quantity: 2.5m,
-            PricePerUnit: 1m,
-            PriceCurrency: "EUR",
+            Quantity: null,
+            PricePerUnit: null,
+            PriceCurrency: null,
             FxRate: null,
             FeeEur: null,
             TotalAmount: -2.5m,
@@ -291,9 +291,9 @@ public class DegiroBrokerTransactionMapperTests
             ProductName: "Dividendo USD",
             Isin: "US01609W1027",
             Exchange: string.Empty,
-            Quantity: 25m,
-            PricePerUnit: 1m,
-            PriceCurrency: "USD",
+            Quantity: null,
+            PricePerUnit: null,
+            PriceCurrency: null,
             FxRate: null,
             FeeEur: null,
             TotalAmount: 25m,
@@ -322,9 +322,9 @@ public class DegiroBrokerTransactionMapperTests
             ProductName: "Dividendo USD",
             Isin: "US01609W1027",
             Exchange: string.Empty,
-            Quantity: 25m,
-            PricePerUnit: 1m,
-            PriceCurrency: "USD",
+            Quantity: null,
+            PricePerUnit: null,
+            PriceCurrency: null,
             FxRate: 1.10m, // DEGIRO EUR -> USD
             FeeEur: null,
             TotalAmount: 25m,
@@ -344,5 +344,28 @@ public class DegiroBrokerTransactionMapperTests
         Assert.Equal(1m / 1.10m, transaction.SpotPrice.EUR.Value);
         Assert.Equal(1m / 1.10m, transaction.UsdEurExchangeRate);
         Assert.False(transaction.HasIncompleteExchangeRates);
+    }
+
+    [Fact]
+    public void MapToTransaction_SwapRowWithNullQuantity_ThrowsInvalidOperationException()
+    {
+        // Arrange
+        var row = new ImportedTransactionRow(
+            Date: DateTime.UtcNow,
+            ProductName: "Apple Inc",
+            Isin: "US0378331005",
+            Exchange: "NSY",
+            Quantity: null,
+            PricePerUnit: 175m,
+            PriceCurrency: "USD",
+            FxRate: 1.08m,
+            FeeEur: 1m,
+            TotalAmount: -1620m,
+            TotalCurrency: "EUR",
+            BrokerTransactionId: "tx-missing-qty"
+        );
+
+        // Act & Assert
+        Assert.Throws<InvalidOperationException>(() => _sut.MapToTransaction(row, Guid.NewGuid()));
     }
 }

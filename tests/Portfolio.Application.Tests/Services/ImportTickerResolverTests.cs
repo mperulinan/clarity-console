@@ -140,5 +140,23 @@ public class ImportTickerResolverTests
         Assert.True(result.ContainsKey("DE0000000000"));
         Assert.Null(result["DE0000000000"]);
     }
+
+    [Fact]
+    public async Task ResolveIsinsAsync_NonSwapCashRowsWithIsin_SkipsExternalSearch()
+    {
+        // Arrange
+        var rows = new List<ImportedTransactionRow>
+        {
+            new(DateTime.UtcNow, "ACME CORP ADR - Dividendo", "XX0000000001", string.Empty, null, null, null, null, null, 42.50m, "USD", "div-1", TransactionType.Reward),
+            new(DateTime.UtcNow, "ACME CORP ADR - ADR/GDR Pass-Through Fee", "XX0000000001", string.Empty, null, null, null, null, null, -0.75m, "USD", "fee-1", TransactionType.Loss)
+        };
+
+        // Act
+        var result = await _sut.ResolveIsinsAsync(rows);
+
+        // Assert
+        Assert.Empty(result);
+        await _searchService.DidNotReceive().SearchAsync(Arg.Any<string>(), Arg.Any<string?>());
+    }
 }
 

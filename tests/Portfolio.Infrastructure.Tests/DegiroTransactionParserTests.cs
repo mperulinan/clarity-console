@@ -233,26 +233,83 @@ public class DegiroTransactionParserTests
         Assert.Equal(TransactionType.Withdrawal, withdrawal.TransactionType);
         Assert.Equal(-5000m, withdrawal.TotalAmount);
         Assert.Equal("EUR", withdrawal.TotalCurrency);
-        Assert.Equal(5000m, withdrawal.Quantity);
+        Assert.Null(withdrawal.Quantity);
+        Assert.Null(withdrawal.PricePerUnit);
+        Assert.Null(withdrawal.PriceCurrency);
+        Assert.Null(withdrawal.FeeEur);
 
         var dividend = result.Rows[1];
         Assert.Equal(TransactionType.Reward, dividend.TransactionType);
         Assert.Equal(25m, dividend.TotalAmount);
-        Assert.Equal("USD", dividend.PriceCurrency);
         Assert.Equal("USD", dividend.TotalCurrency);
         Assert.Equal("XX0000000001", dividend.Isin);
+        Assert.Null(dividend.Quantity);
+        Assert.Null(dividend.PricePerUnit);
+        Assert.Null(dividend.PriceCurrency);
+        Assert.Null(dividend.FeeEur);
 
         var adrFee = result.Rows[2];
         Assert.Equal(TransactionType.Loss, adrFee.TransactionType);
         Assert.Equal(-0.50m, adrFee.TotalAmount);
-        Assert.Equal("USD", adrFee.PriceCurrency);
         Assert.Equal("USD", adrFee.TotalCurrency);
         Assert.Equal("XX0000000001", adrFee.Isin);
+        Assert.Null(adrFee.Quantity);
+        Assert.Null(adrFee.PricePerUnit);
+        Assert.Null(adrFee.PriceCurrency);
+        Assert.Null(adrFee.FeeEur);
 
         var interest = result.Rows[3];
         Assert.Equal(TransactionType.Loss, interest.TransactionType);
         Assert.Equal(-0.03m, interest.TotalAmount);
         Assert.Equal("EUR", interest.TotalCurrency);
+        Assert.Null(interest.Quantity);
+        Assert.Null(interest.PricePerUnit);
+        Assert.Null(interest.PriceCurrency);
+    }
+
+    [Fact]
+    public async Task ParseAsync_AccountStatementWithFxRateAndReversals_ParsesFxRateAndSignAwareTypes()
+    {
+        // Arrange
+        const string csv = """
+            Fecha,Hora,Fecha valor,Producto,ISIN,Descripción,Tipo,Variación,,Saldo,,ID Orden
+            10-08-2024,09:15,09-08-2024,,,Ingreso Cambio de Divisa,,EUR,"20,00",EUR,"120,00",
+            10-08-2024,09:15,09-08-2024,,,Retirada Cambio de Divisa,"1,1250",USD,"-22,50",USD,"0,00",
+            05-06-2024,10:20,04-06-2024,ACME CORP ADR,XX0000000001,Rendimiento de capital,,USD,"-15,00",USD,"50,00",
+            05-06-2024,10:35,04-06-2024,ACME CORP ADR,XX0000000001,Retención del dividendo,,USD,"3,25",USD,"53,25",
+            18-04-2024,11:00,17-04-2024,ACME CORP ADR,XX0000000001,ADR/GDR Pass-Through Fee,,USD,"0,40",USD,"10,00",
+            """;
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+
+        // Act
+        var result = await _sut.ParseAsync(stream);
+
+        // Assert
+        Assert.Equal(5, result.Rows.Count);
+
+        var fxDeposit = result.Rows[0];
+        Assert.Equal(TransactionType.Deposit, fxDeposit.TransactionType);
+        Assert.Null(fxDeposit.FxRate);
+        Assert.Equal(20.00m, fxDeposit.TotalAmount);
+        Assert.Equal("EUR", fxDeposit.TotalCurrency);
+
+        var fxWithdrawal = result.Rows[1];
+        Assert.Equal(TransactionType.Withdrawal, fxWithdrawal.TransactionType);
+        Assert.Equal(1.1250m, fxWithdrawal.FxRate);
+        Assert.Equal(-22.50m, fxWithdrawal.TotalAmount);
+        Assert.Equal("USD", fxWithdrawal.TotalCurrency);
+
+        var capitalReturnReversal = result.Rows[2];
+        Assert.Equal(TransactionType.Loss, capitalReturnReversal.TransactionType);
+        Assert.Equal(-15.00m, capitalReturnReversal.TotalAmount);
+
+        var withholdingRefund = result.Rows[3];
+        Assert.Equal(TransactionType.Reward, withholdingRefund.TransactionType);
+        Assert.Equal(3.25m, withholdingRefund.TotalAmount);
+
+        var adrFeeRefund = result.Rows[4];
+        Assert.Equal(TransactionType.Reward, adrFeeRefund.TransactionType);
+        Assert.Equal(0.40m, adrFeeRefund.TotalAmount);
     }
 
     [Fact]

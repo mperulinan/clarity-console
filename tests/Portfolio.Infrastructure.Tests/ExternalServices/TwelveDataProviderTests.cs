@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using Portfolio.Domain.Enums;
 using Portfolio.Infrastructure.ExternalServices;
 using Xunit;
@@ -217,6 +219,36 @@ public class TwelveDataProviderTests
 
         // Assert
         Assert.Empty(results);
+    }
+
+    [Fact]
+    public async Task SearchAssetsAsync_ApiErrorPayload_LogsWarningAndReturnsEmpty()
+    {
+        // Arrange
+        const string errorJson = """
+            {
+              "code": 429,
+              "message": "You have run out of API credits for the current minute.",
+              "status": "error"
+            }
+            """;
+
+        var handler = new MockHttpMessageHandler(errorJson, HttpStatusCode.OK);
+        var httpClient = new HttpClient(handler);
+        var logger = Substitute.For<ILogger<TwelveDataProvider>>();
+        var sut = new TwelveDataProvider(httpClient, BuildConfig(), logger);
+
+        // Act
+        var results = await sut.SearchAssetsAsync("XX0000000001");
+
+        // Assert
+        Assert.Empty(results);
+        logger.Received(1).Log(
+            LogLevel.Warning,
+            Arg.Any<EventId>(),
+            Arg.Is<object>(o => o.ToString()!.Contains("out of API credits")),
+            Arg.Any<Exception?>(),
+            Arg.Any<Func<object, Exception?, string>>());
     }
 
     private class MockHttpMessageHandler(string response, HttpStatusCode statusCode) : HttpMessageHandler

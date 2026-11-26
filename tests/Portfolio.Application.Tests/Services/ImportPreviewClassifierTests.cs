@@ -157,7 +157,7 @@ public class ImportPreviewClassifierTests
     {
         // Arrange
         var row = new ImportedTransactionRow(
-            DateTime.UtcNow, "flatex Deposit", string.Empty, string.Empty, 2500m, 1m, "EUR", null, 0m, 2500m, "EUR", "dep-1",
+            DateTime.UtcNow, "flatex Deposit", string.Empty, string.Empty, null, null, null, null, null, 2500m, "EUR", "dep-1",
             TransactionType: TransactionType.Deposit
         );
 
@@ -179,7 +179,7 @@ public class ImportPreviewClassifierTests
     {
         // Arrange
         var row = new ImportedTransactionRow(
-            DateTime.UtcNow, "flatex Withdrawal", string.Empty, string.Empty, 1000m, 1m, "EUR", null, 0m, -1000m, "EUR", "wth-1",
+            DateTime.UtcNow, "flatex Withdrawal", string.Empty, string.Empty, null, null, null, null, null, -1000m, "EUR", "wth-1",
             TransactionType: TransactionType.Withdrawal
         );
 
@@ -194,6 +194,55 @@ public class ImportPreviewClassifierTests
         Assert.Equal(AssetType.Fiat.Value, preview.ResolvedAssetType);
         Assert.False(preview.IsUnresolvable);
         Assert.False(preview.WillAutoCreate);
+    }
+
+    [Fact]
+    public async Task ClassifyRowsAsync_DividendAndAdrFeeWithStockIsin_ResolveDirectlyToFiatUsd()
+    {
+        // Arrange
+        var dividend = new ImportedTransactionRow(
+            DateTime.UtcNow, "ACME CORP ADR - Dividendo", "XX0000000001", string.Empty, null, null, null, null, null, 42.50m, "USD", "div-1",
+            TransactionType: TransactionType.Reward
+        );
+        var adrFee = new ImportedTransactionRow(
+            DateTime.UtcNow, "ACME CORP ADR - ADR/GDR Pass-Through Fee", "XX0000000001", string.Empty, null, null, null, null, null, -0.75m, "USD", "fee-1",
+            TransactionType: TransactionType.Loss
+        );
+
+        // Act
+        var result = await _sut.ClassifyRowsAsync([dividend, adrFee], new Dictionary<string, AssetDto?>(), new HashSet<string>());
+
+        // Assert
+        Assert.Equal(2, result.Count);
+        Assert.All(result, preview =>
+        {
+            Assert.Equal("USD", preview.ResolvedSymbol);
+            Assert.Equal(FiatCurrency.USD.Id, preview.ResolvedAssetId);
+            Assert.Equal(AssetType.Fiat.Value, preview.ResolvedAssetType);
+            Assert.False(preview.IsUnresolvable);
+            Assert.False(preview.WillAutoCreate);
+        });
+    }
+
+    [Fact]
+    public async Task ClassifyRowsAsync_UnsupportedFiatCurrencyOnCashRow_MarksIsUnresolvable()
+    {
+        // Arrange
+        var row = new ImportedTransactionRow(
+            DateTime.UtcNow, "GBP Deposit", string.Empty, string.Empty, null, null, null, null, null, 500m, "GBP", "dep-gbp",
+            TransactionType: TransactionType.Deposit
+        );
+
+        // Act
+        var result = await _sut.ClassifyRowsAsync([row], new Dictionary<string, AssetDto?>(), new HashSet<string>());
+
+        // Assert
+        Assert.Single(result);
+        var preview = result[0];
+        Assert.True(preview.IsUnresolvable);
+        Assert.Null(preview.ResolvedAssetId);
+        Assert.Null(preview.ResolvedSymbol);
+        Assert.Contains("GBP", preview.WarningMessage);
     }
 }
 

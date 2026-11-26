@@ -91,4 +91,25 @@ public class AssetSearchCacheServiceTests
         await _innerProvider.Received(1).SearchAssetsAsync("BTC");
         await _innerProvider.Received(1).SearchAssetsAsync("ETH");
     }
+
+    [Fact]
+    public async Task SearchAssetsAsync_WhenProviderReturnsEmpty_DoesNotCacheEmptyResult()
+    {
+        // Arrange
+        const string query = "XX0000000001";
+        Asset acme = new("ACME", "Acme Corp ADR", "ACME", null, AssetType.Stock);
+        _innerProvider.SearchAssetsAsync(query)
+            .Returns([], [new SearchAssetResult(acme, null)]);
+
+        // Act
+        var first = (await _sut.SearchAssetsAsync(query)).ToList();
+        var second = (await _sut.SearchAssetsAsync(query)).ToList();
+        var third = (await _sut.SearchAssetsAsync(query)).ToList();
+
+        // Assert
+        Assert.Empty(first);
+        Assert.Single(second);
+        Assert.Single(third);
+        await _innerProvider.Received(2).SearchAssetsAsync(query);
+    }
 }
