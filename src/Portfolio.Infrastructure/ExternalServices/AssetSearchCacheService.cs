@@ -36,16 +36,16 @@ public class AssetSearchCacheService(
         
         var freshResults = (await innerProvider.SearchAssetsAsync(query)).ToList();
 
-        // Cache search results for 24 hours if we got results.
-        // If empty, cache for only 5 minutes in case it was a transient rate limit or network error.
-        var cacheOptions = new MemoryCacheEntryOptions
+        // Cache confirmed non-empty search results for 24 hours; avoid caching empty responses so transient rate limits can recover.
+        if (freshResults.Count > 0)
         {
-            AbsoluteExpirationRelativeToNow = freshResults.Count > 0 
-                ? TimeSpan.FromHours(24) 
-                : TimeSpan.FromMinutes(5)
-        };
+            var cacheOptions = new MemoryCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(24)
+            };
 
-        memoryCache.Set(cacheKey, freshResults, cacheOptions);
+            memoryCache.Set(cacheKey, freshResults, cacheOptions);
+        }
 
         return freshResults;
     }

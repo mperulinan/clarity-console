@@ -145,6 +145,12 @@ public class TwelveDataProvider(
             logger.LogInformation("Searching Twelve Data for '{Query}'...", query);
             var response = await httpClient.GetFromJsonAsync<TwelveDataSearchResponseDto>(url);
 
+            if (string.Equals(response?.Status, "error", StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogWarning("Twelve Data search returned error for '{Query}': {Message}", query, response?.Message);
+                return [];
+            }
+
             if (response?.Data == null)
             {
                 logger.LogWarning("Twelve Data search returned empty result for '{Query}'", query);
@@ -278,7 +284,9 @@ public class TwelveDataProvider(
     );
 
     private record TwelveDataSearchResponseDto(
-        [property: JsonPropertyName("data")] List<TwelveDataSearchItemDto> Data
+        [property: JsonPropertyName("data")] List<TwelveDataSearchItemDto>? Data,
+        [property: JsonPropertyName("status")] string? Status = null,
+        [property: JsonPropertyName("message")] string? Message = null
     );
 
     private record TwelveDataTimeSeriesResponseDto(
