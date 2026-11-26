@@ -21,9 +21,9 @@ namespace Portfolio.Application.Models;
 ///     <description>
 ///       Represents cash transactions such as deposits, withdrawals, dividends (<see cref="TransactionType.Reward"/>),
 ///       or connectivity/ADR fees (<see cref="TransactionType.Loss"/>).
-///       <see cref="Quantity"/> reflects the absolute cash amount, <see cref="PricePerUnit"/> defaults to 1m,
-///       <see cref="TotalAmount"/> carries the signed cash variation in <see cref="TotalCurrency"/>, and execution-specific fields
-///       (<see cref="Exchange"/>, <see cref="FxRate"/>, <see cref="FeeEur"/>) are unused or defaulted.
+///       <see cref="TotalAmount"/> carries the signed cash variation in <see cref="TotalCurrency"/>,
+///       <see cref="FxRate"/> captures the optional conversion rate if present, and trade-specific fields
+///       (<see cref="Quantity"/>, <see cref="PricePerUnit"/>, <see cref="PriceCurrency"/>, <see cref="FeeEur"/>) are <c>null</c>.
 ///     </description>
 ///   </item>
 /// </list>
@@ -34,9 +34,9 @@ public record ImportedTransactionRow(
     string ProductName,
     string Isin,
     string Exchange,
-    decimal Quantity,           // positive = buy, negative = sell
-    decimal PricePerUnit,
-    string PriceCurrency,       // e.g. "USD", "EUR"
+    decimal? Quantity,           // positive = buy, negative = sell; null for cash movements
+    decimal? PricePerUnit,
+    string? PriceCurrency,       // e.g. "USD", "EUR"; null for cash movements
     decimal? FxRate,
     decimal? FeeEur,
     decimal TotalAmount,

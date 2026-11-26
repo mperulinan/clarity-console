@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Portfolio.Application.DTOs;
 using Portfolio.Application.Interfaces;
 using Portfolio.Application.Models;
+using Portfolio.Domain.Enums;
 
 namespace Portfolio.Application.Services;
 
@@ -23,9 +24,10 @@ public class ImportTickerResolver(
         IEnumerable<ImportedTransactionRow> rows,
         CancellationToken cancellationToken = default)
     {
-        // Group by distinct ISIN to minimize external searches and preserve row context
+        // Group by distinct ISIN on security trades only; cash rows (dividends, ADR fees) resolve to fiat
         var distinctIsins = rows
-            .Where(r => !string.IsNullOrWhiteSpace(r.Isin))
+            .Where(r => (r.TransactionType == null || r.TransactionType == TransactionType.Swap)
+                        && !string.IsNullOrWhiteSpace(r.Isin))
             .GroupBy(r => r.Isin, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 

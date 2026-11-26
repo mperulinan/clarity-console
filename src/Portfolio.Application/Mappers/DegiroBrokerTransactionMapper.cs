@@ -2,6 +2,7 @@ using Portfolio.Application.Interfaces;
 using Portfolio.Application.Models;
 using Portfolio.Domain.Entities;
 using Portfolio.Domain.Enums;
+using Portfolio.Domain.ValueObjects;
 
 namespace Portfolio.Application.Mappers;
 
@@ -28,25 +29,28 @@ public class DegiroBrokerTransactionMapper : IBrokerTransactionMapper
             return BuildFiatTransaction(row, txType, fromAssetId, toAssetId, amountSpent, amountReceived);
         }
 
+        decimal quantity = row.Quantity
+            ?? throw new InvalidOperationException($"Trade row '{row.BrokerTransactionId}' is missing a valid unit quantity.");
+
         Guid swapFromAssetId;
         Guid swapToAssetId;
         decimal swapAmountSpent;
         decimal swapAmountReceived;
 
-        if (row.Quantity > 0)
+        if (quantity > 0)
         {
             // BUY: Swap EUR -> Stock
             swapFromAssetId = FiatCurrency.EUR.Id;
             swapToAssetId = targetAssetId;
             swapAmountSpent = Math.Abs(row.TotalAmount);
-            swapAmountReceived = Math.Abs(row.Quantity);
+            swapAmountReceived = Math.Abs(quantity);
         }
         else
         {
             // SELL: Swap Stock -> EUR
             swapFromAssetId = targetAssetId;
             swapToAssetId = FiatCurrency.EUR.Id;
-            swapAmountSpent = Math.Abs(row.Quantity);
+            swapAmountSpent = Math.Abs(quantity);
             swapAmountReceived = Math.Abs(row.TotalAmount);
         }
 
@@ -82,26 +86,27 @@ public class DegiroBrokerTransactionMapper : IBrokerTransactionMapper
         decimal amountSpent,
         decimal amountReceived)
     {
-        var isUsd = string.Equals(row.PriceCurrency, FiatCurrency.USD.Symbol, StringComparison.OrdinalIgnoreCase);
-        var inputCurrency = isUsd ? FiatCurrency.USD : FiatCurrency.EUR;
-        decimal? spotPriceUsd = isUsd ? 1m : null;
-        decimal? spotPriceEur = isUsd ? null : 1m;
+        var currencySymbol = !string.IsNullOrWhiteSpace(row.TotalCurrency)
+            ? row.TotalCurrency
+            : row.PriceCurrency ?? FiatCurrency.EUR.Symbol;
+        FiatCurrency inputCurrency = FiatCurrency.Parse(currencySymbol);
+        Price unitPrice = inputCurrency.ToPrice();
 
-        var transaction = Transaction.Create(
+        Transaction transaction = Transaction.Create(
             date: row.Date,
             transactionType: type,
             fromAssetId: fromAssetId,
             toAssetId: toAssetId,
             amountSpent: amountSpent,
             amountReceived: amountReceived,
-            spotPriceUSD: spotPriceUsd,
-            spotPriceEUR: spotPriceEur,
-            spotPriceInputCurrency: inputCurrency,
+            spotPriceUSD: unitPrice.USD,
+            spotPriceEUR: unitPrice.EUR,
+            spotPriceInputCurrency: unitPrice.InputCurrency,
             notes: $"Imported from {DisplayName} ({row.ProductName}). Order ID: {row.BrokerTransactionId}",
             brokerTransactionId: row.BrokerTransactionId
         );
 
-        if (isUsd && row.FxRate.HasValue && row.FxRate.Value > 0)
+        if (inputCurrency == FiatCurrency.USD && row.FxRate is > 0)
         {
             decimal usdToEurRate = 1m / row.FxRate.Value;
             transaction.UpdateExchangeRates(usdToEurRate);
