@@ -1,4 +1,5 @@
 using Ardalis.SmartEnum;
+using Portfolio.Domain.ValueObjects;
 
 namespace Portfolio.Domain.Enums;
 
@@ -46,4 +47,12 @@ public class FiatCurrency : SmartEnum<FiatCurrency, string>
     {
         return id.HasValue ? List.FirstOrDefault(f => f.Id == id.Value) : null;
     }
+
+    /// <summary>
+    /// Creates a unit <see cref="Price"/> (1 unit in this currency) with this currency as <see cref="Price.InputCurrency"/>.
+    /// </summary>
+    public Price ToPrice() => new(
+        usd: this == USD ? 1m : null,
+        eur: this == EUR ? 1m : null,
+        inputCurrency: this);
 }
