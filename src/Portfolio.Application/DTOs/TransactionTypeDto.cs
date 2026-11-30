@@ -1,5 +1,3 @@
-using System;
-
 namespace Portfolio.Application.DTOs;
 
 public class TransactionTypeDto
