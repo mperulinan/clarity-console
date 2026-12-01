@@ -19,61 +19,36 @@ public class DegiroBrokerTransactionMapper : IBrokerTransactionMapper
         ImportedTransactionRow row,
         Guid targetAssetId)
     {
-        var txType = row.TransactionType;
-        if (txType != null && txType != TransactionType.Swap)
-        {
-            var fromAssetId = txType.RequiresFromAsset ? targetAssetId : (Guid?)null;
-            var toAssetId   = txType.RequiresToAsset   ? targetAssetId : (Guid?)null;
-            var amountSpent    = txType.RequiresFromAsset ? Math.Abs(row.TotalAmount) : 0m;
-            var amountReceived = txType.RequiresToAsset   ? Math.Abs(row.TotalAmount) : 0m;
-            return BuildFiatTransaction(row, txType, fromAssetId, toAssetId, amountSpent, amountReceived);
-        }
+        if (row.TransactionType is not null && row.TransactionType != TransactionType.Swap)
+            return BuildFiatTransaction(row, row.TransactionType, targetAssetId);
 
-        decimal quantity = row.Quantity
+        return BuildSwapTransaction(row, targetAssetId);
+    }
+
+    private Transaction BuildSwapTransaction(ImportedTransactionRow row, Guid targetAssetId)
+    {
+        var quantity = row.Quantity
             ?? throw new InvalidOperationException($"Trade row '{row.BrokerTransactionId}' is missing a valid unit quantity.");
 
-        Guid swapFromAssetId;
-        Guid swapToAssetId;
-        decimal swapAmountSpent;
-        decimal swapAmountReceived;
-
-        if (quantity > 0)
-        {
-            // BUY: Swap EUR -> Stock
-            swapFromAssetId = FiatCurrency.EUR.Id;
-            swapToAssetId = targetAssetId;
-            swapAmountSpent = Math.Abs(row.TotalAmount);
-            swapAmountReceived = Math.Abs(quantity);
-        }
-        else
-        {
-            // SELL: Swap Stock -> EUR
-            swapFromAssetId = targetAssetId;
-            swapToAssetId = FiatCurrency.EUR.Id;
-            swapAmountSpent = Math.Abs(quantity);
-            swapAmountReceived = Math.Abs(row.TotalAmount);
-        }
+        var isBuy = quantity > 0;
+        var fromAssetId = isBuy ? FiatCurrency.EUR.Id : targetAssetId;
+        var toAssetId = isBuy ? targetAssetId : FiatCurrency.EUR.Id;
+        var amountSpent = isBuy ? Math.Abs(row.TotalAmount) : Math.Abs(quantity);
+        var amountReceived = isBuy ? Math.Abs(quantity) : Math.Abs(row.TotalAmount);
 
         var transaction = Transaction.CreateSwap(
             date: row.Date,
-            fromAssetId: swapFromAssetId,
-            toAssetId: swapToAssetId,
-            amountSpent: swapAmountSpent,
-            amountReceived: swapAmountReceived,
+            fromAssetId: fromAssetId,
+            toAssetId: toAssetId,
+            amountSpent: amountSpent,
+            amountReceived: amountReceived,
             fee: row.FeeEur ?? 0m,
             feeAssetId: FiatCurrency.EUR.Id,
-            notes: $"Imported from {DisplayName} ({row.ProductName}). Order ID: {row.BrokerTransactionId}",
-            brokerTransactionId: row.BrokerTransactionId
-        );
+            notes: FormatImportNotes(row),
+            brokerTransactionId: row.BrokerTransactionId);
 
-        if (string.Equals(row.PriceCurrency, "USD", StringComparison.OrdinalIgnoreCase) &&
-            row.FxRate.HasValue && row.FxRate.Value > 0)
-        {
-            // DEGIRO quotes "Tipo de cambio" as EUR -> USD (e.g. 1 EUR = 1.0635 USD).
-            // Domain UsdEurExchangeRate is USD -> EUR (e.g. 1 USD = 0.9403 EUR).
-            decimal usdToEurRate = 1m / row.FxRate.Value;
-            transaction.UpdateExchangeRates(usdToEurRate);
-        }
+        var isUsdPriced = string.Equals(row.PriceCurrency, "USD", StringComparison.OrdinalIgnoreCase);
+        ApplyUsdEurExchangeRateIfNeeded(transaction, isUsdPriced, row.FxRate);
 
         return transaction;
     }
@@ -81,18 +56,21 @@ public class DegiroBrokerTransactionMapper : IBrokerTransactionMapper
     private Transaction BuildFiatTransaction(
         ImportedTransactionRow row,
         TransactionType type,
-        Guid? fromAssetId,
-        Guid? toAssetId,
-        decimal amountSpent,
-        decimal amountReceived)
+        Guid targetAssetId)
     {
+        var fromAssetId = type.RequiresFromAsset ? targetAssetId : (Guid?)null;
+        var toAssetId = type.RequiresToAsset ? targetAssetId : (Guid?)null;
+        var amountSpent = type.RequiresFromAsset ? Math.Abs(row.TotalAmount) : 0m;
+        var amountReceived = type.RequiresToAsset ? Math.Abs(row.TotalAmount) : 0m;
+
         var currencySymbol = !string.IsNullOrWhiteSpace(row.TotalCurrency)
             ? row.TotalCurrency
             : row.PriceCurrency ?? FiatCurrency.EUR.Symbol;
-        FiatCurrency inputCurrency = FiatCurrency.Parse(currencySymbol);
-        Price unitPrice = inputCurrency.ToPrice();
 
-        Transaction transaction = Transaction.Create(
+        var inputCurrency = FiatCurrency.Parse(currencySymbol);
+        var unitPrice = inputCurrency.ToPrice();
+
+        var transaction = Transaction.Create(
             date: row.Date,
             transactionType: type,
             fromAssetId: fromAssetId,
@@ -102,16 +80,25 @@ public class DegiroBrokerTransactionMapper : IBrokerTransactionMapper
             spotPriceUSD: unitPrice.USD,
             spotPriceEUR: unitPrice.EUR,
             spotPriceInputCurrency: unitPrice.InputCurrency,
-            notes: $"Imported from {DisplayName} ({row.ProductName}). Order ID: {row.BrokerTransactionId}",
-            brokerTransactionId: row.BrokerTransactionId
-        );
+            notes: FormatImportNotes(row),
+            brokerTransactionId: row.BrokerTransactionId);
 
-        if (inputCurrency == FiatCurrency.USD && row.FxRate is > 0)
-        {
-            decimal usdToEurRate = 1m / row.FxRate.Value;
-            transaction.UpdateExchangeRates(usdToEurRate);
-        }
+        ApplyUsdEurExchangeRateIfNeeded(transaction, inputCurrency == FiatCurrency.USD, row.FxRate);
 
         return transaction;
+    }
+
+    private string FormatImportNotes(ImportedTransactionRow row) =>
+        $"Imported from {DisplayName} ({row.ProductName}). Order ID: {row.BrokerTransactionId}";
+
+    private static void ApplyUsdEurExchangeRateIfNeeded(Transaction transaction, bool isUsdDenominated, decimal? fxRate)
+    {
+        if (!isUsdDenominated || fxRate is not > 0)
+            return;
+
+        // DEGIRO quotes "Tipo de cambio" as EUR -> USD (e.g. 1 EUR = 1.0635 USD).
+        // Domain UsdEurExchangeRate is USD -> EUR (e.g. 1 USD = 0.9403 EUR).
+        decimal usdToEurRate = 1m / fxRate.Value;
+        transaction.UpdateExchangeRates(usdToEurRate);
     }
 }
