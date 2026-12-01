@@ -4,14 +4,14 @@ using Portfolio.Application.DTOs;
 using Portfolio.Application.Mappers;
 using Portfolio.Domain.Enums;
 using Portfolio.Domain.Interfaces;
-using Portfolio.Domain.Services;
+using Portfolio.Domain.ValueObjects;
 
 namespace Portfolio.Application.CQRS.Queries;
 
 public class GetPortfolioReportQueryHandler(
     IUnitOfWork unitOfWork,
     IInventoryCalculator inventoryCalculator,
-    ILogger<GetPortfolioReportQueryHandler> logger) 
+    ILogger<GetPortfolioReportQueryHandler> logger)
     : IRequestHandler<GetPortfolioReportQuery, PortfolioReportDto>
 {
     private static readonly FiatCurrency FinancialReportingCurrency = FiatCurrency.TaxCurrency;
@@ -24,61 +24,12 @@ public class GetPortfolioReportQueryHandler(
         var report = inventoryCalculator.CalculateInventory(transactions, FinancialReportingCurrency);
         var processedList = report.Transactions.ToList();
 
-        var yearSummaries = processedList
-            .GroupBy(pt => pt.Transaction.Date.Year)
-            .Select(g =>
-            {
-                decimal totalGains = 0, totalLosses = 0, disallowed = 0;
-                int errorCount = 0;
-
-                foreach (var pt in g)
-                {
-                    if (pt.ProfitLoss.HasValue)
-                    {
-                        if (pt.IsLossDisallowed)
-                        {
-                            disallowed += Math.Abs(pt.ProfitLoss.Value);
-                        }
-                        else if (pt.ProfitLoss.Value >= 0)
-                        {
-                            totalGains += pt.ProfitLoss.Value;
-                        }
-                        else
-                        {
-                            totalLosses += pt.ProfitLoss.Value;
-                        }
-                    }
-
-                    if (pt.Error != null) errorCount++;
-                }
-
-                return new YearSummaryDto
-                {
-                    Year = g.Key,
-                    TotalGains = totalGains,
-                    TotalLosses = totalLosses,
-                    NetPL = totalGains + totalLosses,
-                    DisallowedLosses = disallowed,
-                    EventCount = g.Count(),
-                    ErrorCount = errorCount
-                };
-            })
-            .OrderByDescending(ys => ys.Year)
-            .ToList();
-
         var dto = new PortfolioReportDto
         {
             ReportingCurrency = FinancialReportingCurrency.Value.ToUpperInvariant(),
             Transactions = processedList.Select(pt => pt.ToDto()),
-            Holdings = report.Holdings.Select(h => new AssetHoldingDto
-            {
-                Id = h.Id,
-                Quantity = h.Quantity,
-                AvgCost = h.AvgCost,
-                RealizedPL = h.RealizedPL,
-                CostBasisOfSold = h.CostBasisOfSold
-            }),
-            YearSummaries = yearSummaries
+            Holdings = report.Holdings.Select(ToAssetHoldingDto),
+            YearSummaries = BuildYearSummaries(processedList)
         };
 
         logger.LogInformation("Portfolio report generated with {TransactionCount} processed transactions.",
@@ -86,4 +37,65 @@ public class GetPortfolioReportQueryHandler(
 
         return dto;
     }
+
+    private static List<YearSummaryDto> BuildYearSummaries(IReadOnlyList<ProcessedTransaction> processedTransactions) =>
+        processedTransactions
+            .GroupBy(pt => pt.Transaction.Date.Year)
+            .Select(g => SummarizeYear(g.Key, g))
+            .OrderByDescending(ys => ys.Year)
+            .ToList();
+
+    private static YearSummaryDto SummarizeYear(int year, IEnumerable<ProcessedTransaction> transactions)
+    {
+        decimal totalGains = 0;
+        decimal totalLosses = 0;
+        decimal disallowed = 0;
+        int eventCount = 0;
+        int errorCount = 0;
+
+        foreach (var pt in transactions)
+        {
+            eventCount++;
+
+            if (pt.Error is not null)
+                errorCount++;
+
+            if (!pt.ProfitLoss.HasValue)
+                continue;
+
+            var profitLoss = pt.ProfitLoss.Value;
+            if (pt.IsLossDisallowed)
+            {
+                disallowed += Math.Abs(profitLoss);
+            }
+            else if (profitLoss >= 0)
+            {
+                totalGains += profitLoss;
+            }
+            else
+            {
+                totalLosses += profitLoss;
+            }
+        }
+
+        return new YearSummaryDto
+        {
+            Year = year,
+            TotalGains = totalGains,
+            TotalLosses = totalLosses,
+            NetPL = totalGains + totalLosses,
+            DisallowedLosses = disallowed,
+            EventCount = eventCount,
+            ErrorCount = errorCount
+        };
+    }
+
+    private static AssetHoldingDto ToAssetHoldingDto(AssetHolding holding) => new()
+    {
+        Id = holding.Id,
+        Quantity = holding.Quantity,
+        AvgCost = holding.AvgCost,
+        RealizedPL = holding.RealizedPL,
+        CostBasisOfSold = holding.CostBasisOfSold
+    };
 }
