@@ -27,95 +27,91 @@ public class ImportPreviewClassifier(IUnitOfWork uow) : IImportPreviewClassifier
 
         foreach (var row in rawRows)
         {
-            var isDuplicate = existingBrokerTransactionIds.Contains(row.BrokerTransactionId);
-            isinToAsset.TryGetValue(row.Isin, out var resolvedSearchAsset);
-
-            string? resolvedSymbol = null;
-            Guid? resolvedAssetId = null;
-            string? resolvedAssetType = null;
-            var willAutoCreate = false;
-            var isUnresolvable = false;
-            string? warningMessage = null;
-
-            if (isDuplicate)
-            {
-                warningMessage = "Transaction already imported.";
-            }
-
-            if (row.TransactionType != null &&
-                row.TransactionType != TransactionType.Swap)
-            {
-                var currencyCode = !string.IsNullOrWhiteSpace(row.TotalCurrency)
-                    ? row.TotalCurrency
-                    : row.PriceCurrency;
-
-                if (!string.IsNullOrWhiteSpace(currencyCode) &&
-                    FiatCurrency.TryFromValue(currencyCode.Trim().ToLowerInvariant(), out var fiatCurrency))
-                {
-                    resolvedAssetId = fiatCurrency.Id;
-                    resolvedSymbol = fiatCurrency.Symbol;
-                    resolvedAssetType = AssetType.Fiat.Value;
-                    willAutoCreate = false;
-                    isUnresolvable = false;
-                }
-                else
-                {
-                    isUnresolvable = true;
-                    warningMessage ??= $"Unsupported fiat currency '{currencyCode}' for {row.TransactionType.Name} transaction.";
-                }
-            }
-            else if (resolvedSearchAsset != null)
-            {
-                resolvedSymbol = resolvedSearchAsset.Symbol;
-                resolvedAssetType = resolvedSearchAsset.Type;
-
-                var assetType = ResolveAssetType(resolvedSearchAsset.Type);
-                var localAsset = await uow.Assets.GetBySymbolAsync(resolvedSearchAsset.Symbol, assetType, cancellationToken);
-
-                if (localAsset != null)
-                {
-                    resolvedAssetId = localAsset.Id;
-                    resolvedAssetType = localAsset.Type.Value;
-                }
-                else
-                {
-                    willAutoCreate = true;
-                }
-            }
-            else
-            {
-                isUnresolvable = true;
-                warningMessage ??= $"Could not resolve ticker symbol for ISIN '{row.Isin}'.";
-            }
-
-            previewRows.Add(new ImportedTransactionRowPreview(
-                Raw: row,
-                ResolvedSymbol: resolvedSymbol,
-                ResolvedAssetId: resolvedAssetId,
-                WillAutoCreate: willAutoCreate,
-                IsDuplicate: isDuplicate,
-                IsUnresolvable: isUnresolvable,
-                WarningMessage: warningMessage,
-                ResolvedAssetType: resolvedAssetType
-            ));
+            previewRows.Add(await ClassifyRowAsync(row, isinToAsset, existingBrokerTransactionIds, cancellationToken));
         }
 
         return previewRows;
     }
 
-    private static AssetType ResolveAssetType(string rawType)
+    private async Task<ImportedTransactionRowPreview> ClassifyRowAsync(
+        ImportedTransactionRow row,
+        IReadOnlyDictionary<string, AssetDto?> isinToAsset,
+        IReadOnlySet<string> existingBrokerTransactionIds,
+        CancellationToken cancellationToken)
     {
-        if (AssetType.TryFromValue(rawType, out var byValue))
+        var isDuplicate = existingBrokerTransactionIds.Contains(row.BrokerTransactionId);
+        var duplicateWarning = isDuplicate ? "Transaction already imported." : null;
+
+        if (row.TransactionType is not null && row.TransactionType != TransactionType.Swap)
+            return ClassifyCashRow(row, isDuplicate, duplicateWarning);
+
+        if (isinToAsset.TryGetValue(row.Isin, out var resolvedSearchAsset) && resolvedSearchAsset is not null)
+            return await ClassifySecurityRowAsync(row, resolvedSearchAsset, isDuplicate, duplicateWarning, cancellationToken);
+
+        return new ImportedTransactionRowPreview(
+            Raw: row,
+            ResolvedSymbol: null,
+            ResolvedAssetId: null,
+            WillAutoCreate: false,
+            IsDuplicate: isDuplicate,
+            IsUnresolvable: true,
+            WarningMessage: duplicateWarning ?? $"Could not resolve ticker symbol for ISIN '{row.Isin}'.",
+            ResolvedAssetType: null);
+    }
+
+    private static ImportedTransactionRowPreview ClassifyCashRow(
+        ImportedTransactionRow row,
+        bool isDuplicate,
+        string? duplicateWarning)
+    {
+        var currencyCode = !string.IsNullOrWhiteSpace(row.TotalCurrency)
+            ? row.TotalCurrency
+            : row.PriceCurrency;
+
+        if (!string.IsNullOrWhiteSpace(currencyCode) &&
+            FiatCurrency.TryFromValue(currencyCode.Trim().ToLowerInvariant(), out var fiatCurrency))
         {
-            return byValue;
+            return new ImportedTransactionRowPreview(
+                Raw: row,
+                ResolvedSymbol: fiatCurrency.Symbol,
+                ResolvedAssetId: fiatCurrency.Id,
+                WillAutoCreate: false,
+                IsDuplicate: isDuplicate,
+                IsUnresolvable: false,
+                WarningMessage: duplicateWarning,
+                ResolvedAssetType: AssetType.Fiat.Value);
         }
 
-        if (AssetType.TryFromName(rawType, ignoreCase: true, out var byName))
-        {
-            return byName;
-        }
+        return new ImportedTransactionRowPreview(
+            Raw: row,
+            ResolvedSymbol: null,
+            ResolvedAssetId: null,
+            WillAutoCreate: false,
+            IsDuplicate: isDuplicate,
+            IsUnresolvable: true,
+            WarningMessage: duplicateWarning ?? $"Unsupported fiat currency '{currencyCode}' for {row.TransactionType!.Name} transaction.",
+            ResolvedAssetType: null);
+    }
 
-        return AssetType.Stock;
+    private async Task<ImportedTransactionRowPreview> ClassifySecurityRowAsync(
+        ImportedTransactionRow row,
+        AssetDto resolvedSearchAsset,
+        bool isDuplicate,
+        string? duplicateWarning,
+        CancellationToken cancellationToken)
+    {
+        var assetType = AssetTypeParser.ParseOrDefault(resolvedSearchAsset.Type, AssetType.Stock);
+        var localAsset = await uow.Assets.GetBySymbolAsync(resolvedSearchAsset.Symbol, assetType, cancellationToken);
+
+        return new ImportedTransactionRowPreview(
+            Raw: row,
+            ResolvedSymbol: resolvedSearchAsset.Symbol,
+            ResolvedAssetId: localAsset?.Id,
+            WillAutoCreate: localAsset is null,
+            IsDuplicate: isDuplicate,
+            IsUnresolvable: false,
+            WarningMessage: duplicateWarning,
+            ResolvedAssetType: localAsset?.Type.Value ?? resolvedSearchAsset.Type);
     }
 }
 

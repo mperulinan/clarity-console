@@ -24,55 +24,62 @@ public class ImportTickerResolver(
         IEnumerable<ImportedTransactionRow> rows,
         CancellationToken cancellationToken = default)
     {
-        // Group by distinct ISIN on security trades only; cash rows (dividends, ADR fees) resolve to fiat
-        var distinctIsins = rows
-            .Where(r => (r.TransactionType == null || r.TransactionType == TransactionType.Swap)
-                        && !string.IsNullOrWhiteSpace(r.Isin))
-            .GroupBy(r => r.Isin, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-
+        var distinctIsins = GetDistinctSecurityIsins(rows);
         var isinMap = new Dictionary<string, AssetDto?>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var (isin, sampleRow) in distinctIsins)
         {
-            try
-            {
-                // Search without type filter so both Stocks and ETFs are resolved
-                var searchResults = (await searchService.SearchAsync(isin)).ToList();
-
-                // Fallback: if ISIN lookup returned 0 results, attempt search with the product name
-                if (searchResults.Count == 0 && !string.IsNullOrWhiteSpace(sampleRow.ProductName))
-                {
-                    searchResults = (await searchService.SearchAsync(sampleRow.ProductName)).ToList();
-                }
-
-                if (searchResults.Count > 0)
-                {
-                    // Prioritization heuristic:
-                    // 1. Prefer candidate already existing locally with transactions
-                    // 2. Prefer candidate matching reference exchange if available
-                    // 3. Fall back to highest relevance result
-                    var match = searchResults
-                        .OrderByDescending(c => c.TransactionCount > 0)
-                        .ThenByDescending(c => !string.IsNullOrWhiteSpace(sampleRow.Exchange) &&
-                                               c.Name.Contains(sampleRow.Exchange, StringComparison.OrdinalIgnoreCase))
-                        .FirstOrDefault();
-
-                    isinMap[isin] = match;
-                }
-                else
-                {
-                    isinMap[isin] = null;
-                }
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to search for asset with ISIN '{Isin}'", isin);
-                isinMap[isin] = null;
-            }
+            isinMap[isin] = await ResolveSingleIsinAsync(isin, sampleRow);
         }
 
         return isinMap;
+    }
+
+    private static Dictionary<string, ImportedTransactionRow> GetDistinctSecurityIsins(
+        IEnumerable<ImportedTransactionRow> rows) =>
+        // Group by distinct ISIN on security trades only; cash rows (dividends, ADR fees) resolve to fiat
+        rows
+            .Where(r => (r.TransactionType is null || r.TransactionType == TransactionType.Swap)
+                        && !string.IsNullOrWhiteSpace(r.Isin))
+            .GroupBy(r => r.Isin, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+    private async Task<AssetDto?> ResolveSingleIsinAsync(string isin, ImportedTransactionRow sampleRow)
+    {
+        try
+        {
+            // Search without type filter so both Stocks and ETFs are resolved
+            var searchResults = (await searchService.SearchAsync(isin)).ToList();
+
+            // Fallback: if ISIN lookup returned 0 results, attempt search with the product name
+            if (searchResults.Count == 0 && !string.IsNullOrWhiteSpace(sampleRow.ProductName))
+            {
+                searchResults = (await searchService.SearchAsync(sampleRow.ProductName)).ToList();
+            }
+
+            return SelectBestMatch(searchResults, sampleRow.Exchange);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to search for asset with ISIN '{Isin}'", isin);
+            return null;
+        }
+    }
+
+    private static AssetDto? SelectBestMatch(IReadOnlyList<AssetDto> candidates, string? preferredExchange)
+    {
+        if (candidates.Count == 0)
+            return null;
+
+        // Prioritization heuristic:
+        // 1. Prefer candidate already existing locally with transactions
+        // 2. Prefer candidate matching reference exchange if available
+        // 3. Fall back to highest relevance result
+        return candidates
+            .OrderByDescending(c => c.TransactionCount > 0)
+            .ThenByDescending(c => !string.IsNullOrWhiteSpace(preferredExchange) &&
+                                   c.Name.Contains(preferredExchange, StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault();
     }
 }
 
