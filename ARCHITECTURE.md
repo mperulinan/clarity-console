@@ -2,6 +2,9 @@
 
 This document details the architectural principles, domain concepts, and structural patterns used in **Clarity Console**.
 
+> [!TIP]
+> For per-feature business rules, endpoints, and UI flows, see **[Feature Specifications](docs/features/README.md)**. For the rationale and trade-offs behind key architectural choices, see **[Architecture Decision Records (ADRs)](docs/adr/README.md)**.
+
 ---
 
 ## 🎯 Overview

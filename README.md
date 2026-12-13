@@ -39,7 +39,8 @@ This project serves as a showcase of modern software engineering practices, feat
 The application strictly adheres to the principles of separation of concerns and dependency inversion. 
 
 > [!NOTE]
-> For a deep dive into the project structure, dependency flow, core entities (like `Transaction` and `Inventory`), and layer responsibilities, please read the **[`ARCHITECTURE.md`](ARCHITECTURE.md)** document.
+> For a deep dive into the project structure, dependency flow, core entities (like `Transaction` and `Inventory`), and layer responsibilities, please read [`ARCHITECTURE.md`](ARCHITECTURE.md).
+> For detailed functional specifications, business rules, and Architecture Decision Records (ADRs), browse the **[Documentation Hub (`docs/README.md`)](docs/README.md)**.
 
 ```text
 Portfolio/
